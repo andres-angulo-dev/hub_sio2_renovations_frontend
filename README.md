@@ -34,3 +34,23 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Flutter site deployment (www.sio2renovations.com)
+
+Pushing an article to `content/article/` runs `.github/workflows/sync-articles.yml`, which:
+
+1. regenerates `articles_data.dart` and builds the Flutter web app (frontend `build.sh`);
+2. commits the build to the frontend repo;
+3. cache-busts `main.dart.js` (frontend `cache-bust.sh`) and uploads the bundle over SFTP
+   with `scripts/deploy/deploy-site.sh`, then checks the live site serves the new build.
+
+| Setting | Kind | Value |
+| --- | --- | --- |
+| `FTP_USER` | secret | SFTP login |
+| `FTP_PASSWORD` | secret | SFTP password (never printed: read via `lftp --env-password`) |
+| `FTP_DRY_RUN` | variable | `false` to deploy for real; **any other value or unset = dry run** |
+
+Safety: no remote file is ever deleted, the server host key is pinned in
+`scripts/deploy/ovh-known-hosts` (regenerate with `ssh-keyscan` if OVH rotates it),
+and `index.html` is uploaded last. Manual fallback: frontend `sync-build-to-desktop.sh`
+then FileZilla.

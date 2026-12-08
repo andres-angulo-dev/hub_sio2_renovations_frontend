@@ -12,6 +12,11 @@ on:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    # Two runs must never upload to the live site at the same time: a newer run
+    # waits for the previous one instead of interleaving files on the server.
+    concurrency:
+      group: deploy-www
+      cancel-in-progress: false
 
     steps:
       - name: Checkout hub repo
@@ -85,3 +90,30 @@ jobs:
           git diff --staged --quiet && echo "No changes to commit" && exit 0
           git commit -m "chore(articles): \"$LATEST_TITLE\" + web build"
           git push
+
+      # --- Deploy to the live Flutter site (replaces the manual FileZilla upload) ---
+      # Runs after the commit so the build stored in the frontend repo stays
+      # unpatched; cache-busting only affects the files sent to the server.
+      - name: Cache-bust main.dart.js
+        run: bash cache-bust.sh build/web
+        working-directory: frontend
+
+      - name: Install lftp
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+
+      - name: Deploy to www.sio2renovations.com (SFTP)
+        working-directory: frontend
+        env:
+          FTP_HOST: ftp.cluster121.hosting.ovh.net
+          FTP_USER: ${{ secrets.FTP_USER }}
+          # Security: read by `lftp --env-password`, never on a command line;
+          # GitHub masks secret values in the (public) run log.
+          LFTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          # Pinned OVH host keys: an unknown or changed key aborts the upload.
+          FTP_KNOWN_HOSTS: ${{ github.workspace }}/hub/scripts/deploy/ovh-known-hosts
+          FTP_REMOTE_DIR: www
+          SITE_URL: https://www.sio2renovations.com
+          # Fail-safe: anything but the exact string "false" (including an unset
+          # variable) is a dry run that uploads nothing.
+          FTP_DRY_RUN: ${{ vars.FTP_DRY_RUN }}
+        run: bash ../hub/scripts/deploy/deploy-site.sh build/web
