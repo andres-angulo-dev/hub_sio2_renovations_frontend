@@ -67,18 +67,59 @@ for f in "${ENTRY_FILES[@]}"; do
 done
 
 LFTP_SCRIPT="$(mktemp)"
-trap 'rm -f "$LFTP_SCRIPT"' EXIT
-{
+CLEANUP_SCRIPT="$(mktemp)"
+REMOTE_LIST="$(mktemp)"
+trap 'rm -f "$LFTP_SCRIPT" "$CLEANUP_SCRIPT" "$REMOTE_LIST"' EXIT
+
+# Connection header shared by every lftp script below. The password is not in
+# it: `open --env-password` reads LFTP_PASSWORD.
+lftp_header() {
   echo "set cmd:fail-exit yes"
   echo "set net:max-retries 3"
   echo "set net:timeout 30"
   echo "set sftp:auto-confirm no"
-  # Upload each file under a temporary name and rename it when complete, so the
-  # web server never serves a half-written main.dart.js.
+  # Upload each file under a temporary name (".in.<name>") and rename it when
+  # complete, so the web server never serves a half-written main.dart.js.
   echo "set xfer:use-temp-file yes"
   echo "set sftp:connect-program \"ssh -a -x -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$FTP_KNOWN_HOSTS\""
   echo "open --env-password -u $FTP_USER sftp://$FTP_HOST"
   echo "cd $REMOTE_DIR"
+}
+
+# remove_stale_temp_files — delete the ".in.<name>" temporary files that an
+# interrupted upload left on the server. OVH refuses to overwrite them, so one
+# leftover blocks the upload of <name> on every later run.
+# Safety: a remote file is deleted only if its name starts with ".in." AND the
+# bundle being deployed has the matching <name> in the same folder, so nothing
+# else on the server can be touched. Remote names are never printed (public log).
+remove_stale_temp_files() {
+  { lftp_header; echo "find ."; } > "$CLEANUP_SCRIPT"
+  lftp -f "$CLEANUP_SCRIPT" > "$REMOTE_LIST" || { echo "   could not list the server for leftover temp files, skipping cleanup"; return 0; }
+
+  local count=0 path dir base target
+  { lftp_header
+    while IFS= read -r path; do
+      path="${path#./}"
+      base="${path##*/}"
+      [[ "$base" == .in.?* ]] || continue
+      dir="${path%"$base"}"
+      target="${dir}${base#.in.}"
+      [[ -f "$WEB_DIR/$target" ]] || continue
+      # Quote for lftp: the path comes from our own bundle's file names.
+      echo "rm \"${path//\"/\\\"}\""
+      count=$((count + 1))
+    done < "$REMOTE_LIST"
+  } > "$CLEANUP_SCRIPT"
+
+  if (( count == 0 )); then
+    return 0
+  fi
+  echo "   removing $count leftover temporary file(s) from an earlier interrupted upload"
+  lftp -f "$CLEANUP_SCRIPT" || echo "   some leftover temp files could not be removed"
+}
+
+{
+  lftp_header
   if $DRY_RUN; then
     # No remote listing here on purpose: CI logs of a public repo are public,
     # and the server may hold files whose names should not be exposed.
@@ -86,14 +127,33 @@ trap 'rm -f "$LFTP_SCRIPT"' EXIT
     for f in "${ENTRY_FILES[@]}"; do echo "echo \"would put (last): $f\""; done
   else
     # Pass 1: everything except entry files. Pass 2: entry files, in order.
-    echo "mirror --reverse --no-perms --parallel=4 --verbose$EXCLUDES \"$WEB_DIR\" ."
+    # --parallel=2: OVH shared hosting rejected a burst of uploads at 4 (2026-12-08).
+    echo "mirror --reverse --no-perms --parallel=2 --verbose$EXCLUDES \"$WEB_DIR\" ."
     echo "lcd \"$WEB_DIR\""
     for f in "${ENTRY_FILES[@]}"; do echo "put $f"; done
   fi
 } > "$LFTP_SCRIPT"
 
 # --- 3. Run it -----------------------------------------------------------------
-lftp -f "$LFTP_SCRIPT"
+# The server can refuse a few uploads in a short burst (generic SFTP "Failure",
+# not a network error, so lftp does not retry them itself). Re-running the whole
+# script is safe: mirror only re-sends files that still differ, and the entry
+# files are sent only after a mirror pass with no error.
+MAX_ATTEMPTS=3
+for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
+  # Before each real attempt: a refused upload from the previous attempt (or
+  # run) may have left a temp file that would block the same file again.
+  $DRY_RUN || remove_stale_temp_files
+  if lftp -f "$LFTP_SCRIPT"; then
+    break
+  fi
+  if (( attempt == MAX_ATTEMPTS )); then
+    echo "ERROR: upload still failing after $MAX_ATTEMPTS attempts — entry files were NOT sent, the live site keeps its previous index.html." >&2
+    exit 1
+  fi
+  echo "   upload had errors (attempt $attempt/$MAX_ATTEMPTS), retrying in 15 s"
+  sleep 15
+done
 
 if $DRY_RUN; then
   echo "== Dry run only: nothing was uploaded. Set the repository variable FTP_DRY_RUN=false to deploy for real."
