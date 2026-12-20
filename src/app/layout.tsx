@@ -74,7 +74,7 @@ export default function RootLayout({
         {/* Contenu hardcodé côté serveur, aucun risque XSS */}
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} // eslint-disable-line react/no-danger
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
       </head>
       <body className={`${beVietnamPro.variable} antialiased`}>
