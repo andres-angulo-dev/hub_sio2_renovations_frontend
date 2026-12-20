@@ -1,5 +1,8 @@
 name: Sync articles to Flutter frontend
 
+# Generates the article list for the Flutter site and commits it to the
+# frontend repository. Building and deploying the site is done there: the
+# frontend's own workflow runs on that push.
 on:
   push:
     branches:
@@ -12,10 +15,10 @@ on:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    # Two runs must never upload to the live site at the same time: a newer run
-    # waits for the previous one instead of interleaving files on the server.
+    # Two runs pushing to the frontend at the same time would race on git push:
+    # a newer run waits for the previous one.
     concurrency:
-      group: deploy-www
+      group: sync-articles
       cancel-in-progress: false
 
     steps:
@@ -43,77 +46,21 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: andres-angulo-dev/sio2_renovations_frontend
+          # A personal access token, not GITHUB_TOKEN: a push made with
+          # GITHUB_TOKEN would not start the frontend's deploy workflow.
           token: ${{ secrets.FRONTEND_PAT }}
           path: frontend
 
       - name: Copy generated articles_data.dart
         run: cp hub/generated/articles_data.dart frontend/lib/data/articles_data.dart
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          # Pinned to the version the project is developed with — an unpinned
-          # 'stable' channel drifts over time and broke the build (Aug 2026).
-          flutter-version: '3.38.7'
-          channel: 'stable'
-          cache: true
-
-      - name: Install Flutter dependencies
-        run: flutter pub get
-        working-directory: frontend
-
-      - name: Create local.env
-        run: |
-          echo "GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY }}" > local.env
-          echo "PARTNER_BACKEND_API_URL=${{ secrets.PARTNER_BACKEND_API_URL }}" >> local.env
-          echo "CUSTOMER_BACKEND_API_URL=${{ secrets.CUSTOMER_BACKEND_API_URL }}" >> local.env
-        working-directory: frontend
-
-      - name: Build Flutter web
-        # Single source of truth: the frontend's own build.sh (clean + build +
-        # sitemap). Any step added there applies to CI automatically.
-        run: bash build.sh
-        working-directory: frontend
-
-      - name: Commit and push build to frontend repo
+      - name: Commit and push to frontend repo
         working-directory: frontend
         run: |
           LATEST_TITLE=$(cat ../hub/generated/latest_title.txt)
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add lib/data/articles_data.dart
-          # Security: local.env (API key + backend URLs) must never be tracked —
-          # see frontend commit 255ff97. The bare `find | git add -f` used to
-          # re-add it; exclude it and untrack any copy left by earlier runs.
-          git rm --cached --ignore-unmatch --quiet build/web/assets/local.env || true
-          find build/web -type f ! -path 'build/web/assets/local.env' | xargs git add -f
           git diff --staged --quiet && echo "No changes to commit" && exit 0
-          git commit -m "chore(articles): \"$LATEST_TITLE\" + web build"
+          git commit -m "chore(articles): \"$LATEST_TITLE\""
           git push
-
-      # --- Deploy to the live Flutter site (replaces the manual FileZilla upload) ---
-      # Runs after the commit so the build stored in the frontend repo stays
-      # unpatched; cache-busting only affects the files sent to the server.
-      - name: Cache-bust main.dart.js
-        run: bash cache-bust.sh build/web
-        working-directory: frontend
-
-      - name: Install lftp
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
-
-      - name: Deploy to www.sio2renovations.com (SFTP)
-        working-directory: frontend
-        env:
-          FTP_HOST: ftp.cluster121.hosting.ovh.net
-          FTP_USER: ${{ secrets.FTP_USER }}
-          # Security: read by `lftp --env-password`, never on a command line;
-          # GitHub masks secret values in the (public) run log.
-          LFTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
-          # Pinned OVH host keys: an unknown or changed key aborts the upload.
-          FTP_KNOWN_HOSTS: ${{ github.workspace }}/hub/scripts/deploy/ovh-known-hosts
-          FTP_REMOTE_DIR: www
-          SITE_URL: https://www.sio2renovations.com
-          # Fail-safe: anything but the exact string "false" (including an unset
-          # variable) is a dry run that uploads nothing.
-          FTP_DRY_RUN: ${{ vars.FTP_DRY_RUN }}
-        run: bash ../hub/scripts/deploy/deploy-site.sh build/web
