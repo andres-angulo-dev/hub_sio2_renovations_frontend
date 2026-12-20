@@ -29,6 +29,7 @@
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getAllLocalPages, getLocalPageBySlug } from '@/lib/content';
+import { toJsonLd } from '@/lib/json-ld';
 
 function estimateReadingTime(html: string): number {
   const text = html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
@@ -195,13 +196,13 @@ export default async function LocalServicePage({
       {/* LocalBusiness + Service structured data — scoped to city for local SEO */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(localJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: toJsonLd(localJsonLd) }}
       />
 
       {/* BreadcrumbList structured data — hierarchy signal */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: toJsonLd(breadcrumbJsonLd) }}
       />
 
       <article>

@@ -6,12 +6,12 @@
 //
 // SECURITY NOTE on dangerouslySetInnerHTML:
 //   This file uses dangerouslySetInnerHTML in two contexts:
-//   1. JSON-LD script tags: objects constructed from validated front matter fields (title, description,
-//      date, slug) — these are validated by validateFrontMatter() at build time (throws on invalid).
-//   2. article.html: HTML produced by the remark/rehype pipeline from git-committed markdown files.
-//      Content is reviewed manually by a human before git commit — never from user input.
-//   Neither context accepts or processes user-submitted data. No sanitization library is needed here.
-//   If user-submitted markdown is ever added to this pipeline, rehype-sanitize MUST be added first.
+//   1. JSON-LD script tags: objects built from front matter fields (title, description, date, slug,
+//      FAQ answers), validated by validateFrontMatter() at build time. Serialised with toJsonLd(),
+//      which escapes "<" so a value containing "</script>" cannot close the tag.
+//   2. article.html: HTML produced by the remark/rehype pipeline from git-committed markdown files,
+//      cleaned by rehype-sanitize (see lib/content.ts) as defence in depth.
+//   Neither context accepts or processes user-submitted data.
 //
 // Key architectural decisions (STATE.md + RESEARCH.md):
 //
@@ -33,6 +33,7 @@ import type { Metadata } from 'next';
 import { getAllArticles, getArticleBySlug } from '@/lib/content';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPhone, faEnvelope } from '@fortawesome/free-solid-svg-icons';
+import { toJsonLd } from '@/lib/json-ld';
 
 const ZONES_VILLES = [
   { label: 'Boulogne-Billancourt', slug: 'boulogne-billancourt' },
@@ -231,18 +232,18 @@ export default async function ArticlePage({
       {/* JSON-LD — Article schema for Google rich results */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: toJsonLd(articleJsonLd) }}
       />
       {/* JSON-LD — BreadcrumbList for search result navigation display */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: toJsonLd(breadcrumbJsonLd) }}
       />
       {/* JSON-LD — FAQPage for Google FAQ rich snippets (only when FAQ section present) */}
       {faqJsonLd && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: toJsonLd(faqJsonLd) }}
         />
       )}
 

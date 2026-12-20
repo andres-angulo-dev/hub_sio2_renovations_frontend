@@ -21,6 +21,7 @@
 
 import type { Metadata } from 'next';
 import { getAllFaqQuestions } from '@/lib/content';
+import { toJsonLd } from '@/lib/json-ld';
 
 // -- Static metadata ---------------------------------------------------------
 
@@ -96,7 +97,7 @@ export default async function FaqPage() {
       {/* FAQPage structured data — consumed by Google for rich results in SERPs */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: toJsonLd(faqJsonLd) }}
       />
 
       {/* Page heading */}
